@@ -1,0 +1,86 @@
+name: Build M215F UAC1/UAC2 Kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev python3 python-is-python3 libarchive-tools zstd cpio zip curl git build-essential
+
+      - name: Clone SM-M215F One UI 4.1 kernel source (Cwb1_backup)
+        run: |
+          git clone --depth=1 -b Cwb1_backup https://github.com/stufss/kernel_samsung_M215F_CVH1.git kernel
+
+      - name: Setup Neutron Clang toolchain
+        run: |
+          mkdir -p kernel/toolchain
+          cd kernel/toolchain
+          bash <(curl -s "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman") -S=05012024
+          bash <(curl -s "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman") --patch=glibc
+
+      - name: Patch f_uac2 for Windows Microphone recognition & enable UAC1/UAC2
+        run: |
+          cd kernel
+          # Fix Linux 4.14 f_uac2 terminal types so Windows usbaudio2.sys exposes a Microphone & Speaker
+          sed -i 's/UAC_INPUT_TERMINAL_UNDEFINED/UAC_INPUT_TERMINAL_MICROPHONE/g' drivers/usb/gadget/function/f_uac2.c
+          sed -i 's/UAC_OUTPUT_TERMINAL_UNDEFINED/UAC_OUTPUT_TERMINAL_SPEAKER/g' drivers/usb/gadget/function/f_uac2.c
+          grep -n "UAC_INPUT_TERMINAL_MICROPHONE\|UAC_OUTPUT_TERMINAL_SPEAKER" drivers/usb/gadget/function/f_uac2.c
+
+          cat << 'EOF' > arch/arm64/configs/uac_mic.config
+          CONFIG_LOCALVERSION="-M21-UAC-Mic"
+          CONFIG_USB_CONFIGFS_F_UAC1=y
+          CONFIG_USB_CONFIGFS_F_UAC2=y
+          CONFIG_USB_CONFIGFS_F_HID=y
+          CONFIG_SND_ALOOP=y
+          EOF
+
+      - name: Compile M215F kernel Image
+        run: |
+          cd kernel
+          export PATH="$PWD/toolchain/bin:$PATH"
+          export LLVM_DIR="$PWD/toolchain/bin"
+          export LLVM=1
+          export ARCH=arm64
+          export PLATFORM_VERSION=12
+          export ANDROID_MAJOR_VERSION=s
+          export KBUILD_BUILD_USER=m21mic
+          export KBUILD_BUILD_HOST=github
+
+          MAKE_ARGS=(
+            O=out
+            ARCH=arm64
+            CC=clang
+            LD="${LLVM_DIR}/ld.lld"
+            AR="${LLVM_DIR}/llvm-ar"
+            NM="${LLVM_DIR}/llvm-nm"
+            AS="${LLVM_DIR}/llvm-as"
+            OBJCOPY="${LLVM_DIR}/llvm-objcopy"
+            OBJDUMP="${LLVM_DIR}/llvm-objdump"
+            READELF="${LLVM_DIR}/llvm-readelf"
+            OBJSIZE="${LLVM_DIR}/llvm-size"
+            STRIP="${LLVM_DIR}/llvm-strip"
+            LLVM_AR="${LLVM_DIR}/llvm-ar"
+            LLVM_DIS="${LLVM_DIR}/llvm-dis"
+            LLVM_NM="${LLVM_DIR}/llvm-nm"
+            LLVM=1
+          )
+
+          make "${MAKE_ARGS[@]}" m21_defconfig naz.config uac_mic.config
+          echo "=== Verifying UAC options in out/.config ==="
+          grep -E "CONFIG_USB_CONFIGFS_F_UAC|CONFIG_USB_F_UAC|CONFIG_USB_U_AUDIO|CONFIG_SND_ALOOP" out/.config
+
+          make "${MAKE_ARGS[@]}" -j"$(nproc)"
+          ls -lh out/arch/arm64/boot/Image
+
+      - name: Upload compiled kernel Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: M215F-UAC-Kernel
+          path: |
+            kernel/out/arch/arm64/boot/Image
+            kernel/out/.config
