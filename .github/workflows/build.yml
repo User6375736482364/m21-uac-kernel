@@ -1,6 +1,8 @@
 name: Build M215F UAC1/UAC2 Kernel
 
 on:
+  push:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
@@ -26,6 +28,10 @@ jobs:
       - name: Patch f_uac2 for Windows Microphone recognition & enable UAC1/UAC2
         run: |
           cd kernel
+          # Remove uninitialized KernelSU submodule hook (we use Magisk)
+          sed -i '/kernelsu/Id' drivers/Kconfig drivers/Makefile
+          rm -f drivers/kernelsu
+
           # Fix Linux 4.14 f_uac2 terminal types so Windows usbaudio2.sys exposes a Microphone & Speaker
           sed -i 's/UAC_INPUT_TERMINAL_UNDEFINED/UAC_INPUT_TERMINAL_MICROPHONE/g' drivers/usb/gadget/function/f_uac2.c
           sed -i 's/UAC_OUTPUT_TERMINAL_UNDEFINED/UAC_OUTPUT_TERMINAL_SPEAKER/g' drivers/usb/gadget/function/f_uac2.c
