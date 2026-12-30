@@ -7,12 +7,12 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison flex libssl-dev libelf-dev python3 python-is-python3 libarchive-tools zstd cpio zip curl git build-essential
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev libxml2 libncurses6 python3 python-is-python3 libarchive-tools zstd cpio zip curl git build-essential
 
       - name: Clone SM-M215F One UI 4.1 kernel source (Cwb1_backup)
         run: |
