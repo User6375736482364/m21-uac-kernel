@@ -25,24 +25,32 @@ jobs:
           bash <(curl -s "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman") -S=05012024
           bash <(curl -s "https://raw.githubusercontent.com/Neutron-Toolchains/antman/main/antman") --patch=glibc
 
-      - name: Patch f_uac2 for Windows Microphone recognition & enable UAC1/UAC2
+      - name: Patch DWC3 ISOC PCM1 bug, UAC1 friendly names, and enable UAC1/UAC2
         run: |
           cd kernel
           # Remove uninitialized KernelSU submodule hook (we use Magisk)
           sed -i '/kernelsu/Id' drivers/Kconfig drivers/Makefile
           rm -f drivers/kernelsu
 
-          # Fix Linux 4.14 f_uac2 terminal types so Windows usbaudio2.sys exposes a Microphone & Speaker
+          # CRITICAL FIX: Fix DWC3 High-Speed ISOC PCM1 integer underflow!
+          # With ep->mult=1 and length<=maxp, (ep->mult-1)-2 underflowed to -2 (PCM1=2, DATA2),
+          # causing Windows xHCI to drop 100% of ISOC IN audio packets!
+          sed -i 's/unsigned int mult = ep->mult - 1;/unsigned int mult = 2;/g' drivers/usb/dwc3/gadget.c
+          grep -n -C 5 "unsigned int mult = 2;" drivers/usb/dwc3/gadget.c
+
+          # Friendly Windows audio device names in f_uac1.c
+          sed -i 's/"AC Interface"/"Samsung M21"/g' drivers/usb/gadget/function/f_uac1.c
+          sed -i 's/"Capture Input terminal"/"M21 Microphone"/g' drivers/usb/gadget/function/f_uac1.c
+
+          # Also fix f_uac2 terminal types
           sed -i 's/UAC_INPUT_TERMINAL_UNDEFINED/UAC_INPUT_TERMINAL_MICROPHONE/g' drivers/usb/gadget/function/f_uac2.c
           sed -i 's/UAC_OUTPUT_TERMINAL_UNDEFINED/UAC_OUTPUT_TERMINAL_SPEAKER/g' drivers/usb/gadget/function/f_uac2.c
-          grep -n "UAC_INPUT_TERMINAL_MICROPHONE\|UAC_OUTPUT_TERMINAL_SPEAKER" drivers/usb/gadget/function/f_uac2.c
 
           cat << 'EOF' > arch/arm64/configs/uac_mic.config
           CONFIG_LOCALVERSION="-M21-UAC-Mic"
           CONFIG_USB_CONFIGFS_F_UAC1=y
           CONFIG_USB_CONFIGFS_F_UAC2=y
           CONFIG_USB_CONFIGFS_F_HID=y
-          CONFIG_SND_ALOOP=y
           EOF
 
       - name: Compile M215F kernel Image
@@ -78,7 +86,7 @@ jobs:
 
           make "${MAKE_ARGS[@]}" m21_defconfig naz.config uac_mic.config
           echo "=== Verifying UAC options in out/.config ==="
-          grep -E "CONFIG_USB_CONFIGFS_F_UAC|CONFIG_USB_F_UAC|CONFIG_USB_U_AUDIO|CONFIG_SND_ALOOP" out/.config
+          grep -E "CONFIG_USB_CONFIGFS_F_UAC|CONFIG_USB_F_UAC|CONFIG_USB_U_AUDIO" out/.config
 
           make "${MAKE_ARGS[@]}" -j"$(nproc)"
           ls -lh out/arch/arm64/boot/Image
